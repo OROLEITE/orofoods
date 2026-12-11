@@ -72,10 +72,11 @@ public sealed class MercadoPagoPointPaymentProvider(
             $"v1/orders/{Uri.EscapeDataString(externalPaymentId)}/cancel",
             null,
             $"cancel-{externalPaymentId}",
-            cancellationToken);
+            cancellationToken,
+            allowCancelableStatus: "at_terminal");
         if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
         {
-            // Acceptance of the cancel command is not proof the order is canceled; reconcile with GET.
+            // Both 202 and 204 acknowledge a request. Neither confirms the asynchronous cancellation.
             return new PointPaymentResult(
                 PointPaymentState.Processing,
                 "CANCEL_REQUESTED",
@@ -107,7 +108,8 @@ public sealed class MercadoPagoPointPaymentProvider(
         string path,
         object? payload,
         string? idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? allowCancelableStatus = null)
     {
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.AccessToken);
@@ -115,6 +117,10 @@ public sealed class MercadoPagoPointPaymentProvider(
         if (!string.IsNullOrWhiteSpace(idempotencyKey))
         {
             request.Headers.Add("X-Idempotency-Key", idempotencyKey);
+        }
+        if (!string.IsNullOrWhiteSpace(allowCancelableStatus))
+        {
+            request.Headers.Add("x-allow-cancelable-status", allowCancelableStatus);
         }
         if (payload is not null)
         {

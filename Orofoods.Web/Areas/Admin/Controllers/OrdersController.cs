@@ -144,9 +144,10 @@ public class OrdersController(
             order.CustomerCnpjSnapshot,
             order.WmcOrderExportState,
             order.WmcExportAudits);
-        var pointEnabled = IsPointEnabled() && order.PaymentTerm?.Code == "CARD_ON_DELIVERY";
-        ViewBag.PointPaymentEnabled = pointEnabled;
-        ViewBag.PointEligibleAssignments = pointEnabled
+        var pointOperationsEnabled = IsPointOperationallyEnabled() && order.PaymentTerm?.Code == "CARD_ON_DELIVERY";
+        ViewBag.PointPaymentEnabled = pointOperationsEnabled;
+        ViewBag.PointNewChargesEnabled = pointOperationsEnabled && paymentOptions.Value.CardOnDeliveryEnabled;
+        ViewBag.PointEligibleAssignments = pointOperationsEnabled
             ? await pointPaymentService.GetEligibleAssignmentsAsync()
             : [];
         var activeCardPayment = order.Payments.Where(payment => payment.Method == Orofoods.Web.Models.Payments.PaymentMethodType.CardOnDelivery
@@ -166,7 +167,9 @@ public class OrdersController(
                             ? null
                             : pointAssignments.Count == 0
                                 ? "Nenhum motorista ativo com um terminal Point autorizado neste ambiente associado. Cadastre ou reative o vínculo antes de cobrar."
-                                : null;
+                                : !paymentOptions.Value.CardOnDeliveryEnabled
+                                    ? "Novas cobranças Cartão na Entrega estão suspensas. Tentativas existentes continuam disponíveis para consulta, cancelamento e conciliação."
+                                    : null;
         ViewBag.PointAuditEvents = cardOnDeliveryPayments(order).Count == 0
             ? []
             : await db.PointPaymentAuditEvents.AsNoTracking().Where(x => x.OrderId == order.Id)
@@ -201,9 +204,9 @@ public class OrdersController(
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> StartPointCharge(int id, int assignmentId, string requestKey, CancellationToken cancellationToken = default)
     {
-        if (!IsPointEnabled())
+        if (!IsPointOperationallyEnabled())
         {
-            TempData["PointPaymentError"] = "A cobrança Cartão na Entrega está desabilitada neste ambiente.";
+            TempData["PointPaymentError"] = "As operações Mercado Pago Point estão desabilitadas neste ambiente.";
             return RedirectToAction(nameof(Details), new { id });
         }
         var result = await pointPaymentService.StartChargeAsync(id, assignmentId, requestKey, cancellationToken, User.FindFirstValue(ClaimTypes.NameIdentifier));
@@ -222,9 +225,9 @@ public class OrdersController(
 
     private async Task<IActionResult> ReconcilePointCharge(int orderId, int paymentId, bool cancel, CancellationToken cancellationToken)
     {
-        if (!IsPointEnabled())
+        if (!IsPointOperationallyEnabled())
         {
-            TempData["PointPaymentError"] = "A cobrança Cartão na Entrega está desabilitada neste ambiente.";
+            TempData["PointPaymentError"] = "As operações Mercado Pago Point estão desabilitadas neste ambiente.";
             return RedirectToAction(nameof(Details), new { id = orderId });
         }
         var belongsToOrder = await db.Payments.AsNoTracking().AnyAsync(payment => payment.Id == paymentId
@@ -246,7 +249,7 @@ public class OrdersController(
     [HttpPost, ValidateAntiForgeryToken]
     public async Task<IActionResult> PollPointCharge(int id, int paymentId, CancellationToken cancellationToken = default)
     {
-        if (!IsPointEnabled()) return StatusCode(StatusCodes.Status409Conflict, new { message = "A atualização automática está indisponível neste ambiente." });
+        if (!IsPointOperationallyEnabled()) return StatusCode(StatusCodes.Status409Conflict, new { message = "A atualização automática está indisponível neste ambiente." });
         var payment = await db.Payments.AsNoTracking().SingleOrDefaultAsync(x => x.Id == paymentId && x.OrderId == id
             && x.Method == Orofoods.Web.Models.Payments.PaymentMethodType.CardOnDelivery && x.Gateway == "MercadoPagoPoint", cancellationToken);
         if (payment is null) return NotFound(new { message = "Tentativa de cobrança não encontrada." });
@@ -287,7 +290,7 @@ public class OrdersController(
     private static IReadOnlyList<Orofoods.Web.Models.Payments.Payment> cardOnDeliveryPayments(Order order) => order.Payments
         .Where(payment => payment.Method == Orofoods.Web.Models.Payments.PaymentMethodType.CardOnDelivery).ToList();
 
-    private bool IsPointEnabled()
+    private bool IsPointOperationallyEnabled()
     {
         var testEnvironmentAllowed = hostEnvironment.IsEnvironment("Test")
             && string.Equals(pointOptions.Value.Environment, "Test", StringComparison.OrdinalIgnoreCase);
@@ -298,7 +301,6 @@ public class OrdersController(
             && pointOptions.Value.ProductionEnabled;
 
         return pointOptions.Value.Enabled
-            && paymentOptions.Value.CardOnDeliveryEnabled
             && (testEnvironmentAllowed || stagingEnvironmentAllowed || productionEnvironmentAllowed);
     }
 
