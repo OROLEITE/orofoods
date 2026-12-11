@@ -327,16 +327,20 @@ public sealed class MercadoPagoPointPaymentProviderTests
     }
 
     [Fact]
-    public async Task Cancel_uses_the_point_order_cancel_endpoint()
+    public async Task Cancel_requests_at_terminal_cancellation_and_keeps_the_order_pending_confirmation()
     {
-        var handler = new RecordingHandler("", HttpStatusCode.NoContent);
+        var handler = new RecordingHandler(OrderResponse("at_terminal", "cancellation_requested", "at_terminal"), HttpStatusCode.Accepted);
         var provider = CreateProvider(handler);
 
-        await provider.CancelPendingPaymentAsync("ORD-POINT-1");
+        var result = await provider.CancelPendingPaymentAsync("ORD-POINT-1");
 
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal(new Uri("https://api.mercadopago.com/v1/orders/ORD-POINT-1/cancel"), request.Uri);
+        Assert.Equal("at_terminal", request.AllowCancelableStatus);
+        Assert.Equal("cancel-ORD-POINT-1", request.IdempotencyKey);
+        Assert.Equal(PaymentStatus.Processing, result.PaymentStatus);
+        Assert.Equal("at_terminal", result.ProviderStatus);
     }
 
     [Fact]
@@ -459,6 +463,7 @@ public sealed class MercadoPagoPointPaymentProviderTests
                 request.RequestUri!,
                 request.Headers.Authorization?.ToString(),
                 request.Headers.TryGetValues("X-Idempotency-Key", out var values) ? values.Single() : null,
+                request.Headers.TryGetValues("x-allow-cancelable-status", out var cancelableValues) ? cancelableValues.Single() : null,
                 request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken)));
             return new HttpResponseMessage(statusCode) { Content = new StringContent(responseBody) };
         }
@@ -485,7 +490,7 @@ public sealed class MercadoPagoPointPaymentProviderTests
         }
     }
 
-    private sealed record CapturedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? IdempotencyKey, string? Body);
+    private sealed record CapturedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? IdempotencyKey, string? AllowCancelableStatus, string? Body);
 
     private sealed class TestHostEnvironment(string environmentName) : Microsoft.Extensions.Hosting.IHostEnvironment
     {

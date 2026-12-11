@@ -112,21 +112,34 @@ public sealed class AdminPointPaymentTests
     }
 
     [Theory]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, false)]
-    public async Task Production_admin_point_action_requires_all_three_flags(
-        bool pointEnabled, bool productionEnabled, bool cardOnDeliveryEnabled)
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Production_admin_point_action_requires_point_and_production_operation_flags(
+        bool pointEnabled, bool productionEnabled)
     {
         await using var db = await TestDbContextFactory.CreateAsync();
         var order = await SeedCardOrderAsync(db);
         var point = new FakePointService();
         var controller = CreateController(db, point, enabled: pointEnabled, environment: "Production",
-            productionEnabled: productionEnabled, cardOnDeliveryEnabled: cardOnDeliveryEnabled);
+            productionEnabled: productionEnabled);
 
         await controller.StartPointCharge(order.Id, 17, Guid.NewGuid().ToString("N"));
 
         Assert.Equal(0, point.StartCalls);
+    }
+
+    [Fact]
+    public async Task Production_admin_charge_endpoint_delegates_while_new_charges_are_suspended()
+    {
+        await using var db = await TestDbContextFactory.CreateAsync();
+        var order = await SeedCardOrderAsync(db);
+        var point = new FakePointService();
+        var controller = CreateController(db, point, enabled: true, environment: "Production",
+            productionEnabled: true, cardOnDeliveryEnabled: false);
+
+        await controller.StartPointCharge(order.Id, 17, Guid.NewGuid().ToString("N"));
+
+        Assert.Equal(1, point.StartCalls);
     }
 
     [Fact]
@@ -141,6 +154,41 @@ public sealed class AdminPointPaymentTests
         await controller.StartPointCharge(order.Id, 17, Guid.NewGuid().ToString("N"));
 
         Assert.Equal(1, point.StartCalls);
+    }
+
+    [Fact]
+    public async Task Production_suspension_hides_new_charges_but_keeps_existing_payment_operations_available()
+    {
+        await using var db = await TestDbContextFactory.CreateAsync();
+        var order = await SeedCardOrderAsync(db);
+        var payment = new Payment
+        {
+            CustomerId = order.CustomerId,
+            OrderId = order.Id,
+            Method = PaymentMethodType.CardOnDelivery,
+            PaymentMethod = "CARD_ON_DELIVERY",
+            Gateway = "MercadoPagoPoint",
+            GatewayOrderId = "MP-POINT-ORDER-1",
+            ExternalReference = "oro-order-existing-attempt",
+            Amount = order.Total,
+            Status = PaymentStatus.Processing
+        };
+        db.Payments.Add(payment);
+        await db.SaveChangesAsync();
+        var point = new FakePointService();
+        var controller = CreateController(db, point, enabled: true, environment: "Production",
+            productionEnabled: true, cardOnDeliveryEnabled: false);
+
+        await controller.Details(order.Id);
+        var refresh = await controller.RefreshPointCharge(order.Id, payment.Id);
+        var cancel = await controller.CancelPointCharge(order.Id, payment.Id);
+
+        Assert.True(Assert.IsType<bool>(controller.ViewBag.PointPaymentEnabled));
+        Assert.False(Assert.IsType<bool>(controller.ViewBag.PointNewChargesEnabled));
+        Assert.IsType<RedirectToActionResult>(refresh);
+        Assert.IsType<RedirectToActionResult>(cancel);
+        Assert.Equal(1, point.RefreshCalls);
+        Assert.Equal(1, point.CancelCalls);
     }
 
     private static OrdersController CreateController(
@@ -181,6 +229,8 @@ public sealed class AdminPointPaymentTests
     private sealed class FakePointService : IPointPaymentOrchestrationService
     {
         public int StartCalls { get; private set; }
+        public int RefreshCalls { get; private set; }
+        public int CancelCalls { get; private set; }
         public (int OrderId, int AssignmentId, string RequestKey)? StartRequest { get; private set; }
         public IReadOnlyList<DriverPaymentTerminalAssignment> EligibleAssignments { get; } = [new DriverPaymentTerminalAssignment { Id = 17 }];
         public Task<PointPaymentOperationResult> StartChargeAsync(int orderId, int assignmentId, string requestKey, CancellationToken cancellationToken = default, string? adminUserId = null)
@@ -189,8 +239,16 @@ public sealed class AdminPointPaymentTests
             StartRequest = (orderId, assignmentId, requestKey);
             return Task.FromResult(PointPaymentOperationResult.Success(new Payment { Id = 4, OrderId = orderId }));
         }
-        public Task<PointPaymentOperationResult> RefreshAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null) => throw new NotSupportedException();
-        public Task<PointPaymentOperationResult> CancelAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null) => throw new NotSupportedException();
+        public Task<PointPaymentOperationResult> RefreshAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null)
+        {
+            RefreshCalls++;
+            return Task.FromResult(PointPaymentOperationResult.Success(new Payment { Id = paymentId }));
+        }
+        public Task<PointPaymentOperationResult> CancelAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null)
+        {
+            CancelCalls++;
+            return Task.FromResult(PointPaymentOperationResult.Success(new Payment { Id = paymentId }));
+        }
         public Task<IReadOnlyList<DriverPaymentTerminalAssignment>> GetEligibleAssignmentsAsync(CancellationToken cancellationToken = default) => Task.FromResult(EligibleAssignments);
     }
 

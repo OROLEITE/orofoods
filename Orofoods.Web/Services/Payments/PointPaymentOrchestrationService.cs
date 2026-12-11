@@ -32,7 +32,7 @@ public sealed class PointPaymentOrchestrationService(
         CancellationToken cancellationToken = default,
         string? adminUserId = null)
     {
-        var unavailable = ValidateEnabledEnvironment();
+        var unavailable = ValidateOperationalEnvironment();
         if (unavailable is not null) return unavailable;
         if (!Guid.TryParse(requestKey, out var requestGuid))
         {
@@ -170,6 +170,10 @@ public sealed class PointPaymentOrchestrationService(
                         "POINT_CHARGE_REQUESTED", "Cobrança solicitada no terminal autorizado.", cancellationToken);
                     shouldCreateOrder = payment.GatewayOrderId is null;
                 }
+                if (shouldCreateOrder && !paymentOptions.Value.CardOnDeliveryEnabled)
+                {
+                    return PointPaymentOperationResult.Failure("POINT_NEW_CHARGES_SUSPENDED", "Novas cobranças Cartão na Entrega estão suspensas.");
+                }
                 await transaction.CommitAsync(cancellationToken);
             }
         }
@@ -217,7 +221,7 @@ public sealed class PointPaymentOrchestrationService(
 
     public async Task<PointPaymentOperationResult> RefreshAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null)
     {
-        var unavailable = ValidateEnabledEnvironment();
+        var unavailable = ValidateOperationalEnvironment();
         if (unavailable is not null) return unavailable;
         var payment = await db.Payments.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == paymentId && x.Method == PaymentMethodType.CardOnDelivery && x.Gateway == PointGateway, cancellationToken);
@@ -248,7 +252,7 @@ public sealed class PointPaymentOrchestrationService(
 
     public async Task<PointPaymentOperationResult> CancelAsync(int paymentId, CancellationToken cancellationToken = default, string? adminUserId = null)
     {
-        var unavailable = ValidateEnabledEnvironment();
+        var unavailable = ValidateOperationalEnvironment();
         if (unavailable is not null) return unavailable;
         var payment = await db.Payments.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == paymentId && x.Method == PaymentMethodType.CardOnDelivery && x.Gateway == PointGateway, cancellationToken);
@@ -258,6 +262,9 @@ public sealed class PointPaymentOrchestrationService(
         try
         {
             await provider.CancelPendingPaymentAsync(payment.GatewayOrderId, cancellationToken);
+            await AddAuditEventAsync(payment, payment.DriverPaymentTerminalAssignmentId, adminUserId, payment.Status, payment.Status,
+                "POINT_CANCEL_REQUESTED", "Solicitação de cancelamento enviada; aguardando confirmação do Mercado Pago.", cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
             return await RefreshAsync(payment.Id, cancellationToken, adminUserId);
         }
         catch (Exception exception) when (exception is PaymentGatewayException or HttpRequestException or TimeoutException)
@@ -287,11 +294,11 @@ public sealed class PointPaymentOrchestrationService(
             .ToListAsync(cancellationToken);
     }
 
-    private PointPaymentOperationResult? ValidateEnabledEnvironment()
+    private PointPaymentOperationResult? ValidateOperationalEnvironment()
     {
-        if (!pointOptions.Value.Enabled || !paymentOptions.Value.CardOnDeliveryEnabled)
+        if (!pointOptions.Value.Enabled)
         {
-            return PointPaymentOperationResult.Failure("POINT_INTEGRATION_DISABLED", "A cobrança Point está desabilitada.");
+            return PointPaymentOperationResult.Failure("POINT_INTEGRATION_DISABLED", "As operações Mercado Pago Point estão desabilitadas.");
         }
         var testEnvironmentAllowed = hostEnvironment.IsEnvironment("Test")
             && string.Equals(pointOptions.Value.Environment, "Test", StringComparison.OrdinalIgnoreCase);

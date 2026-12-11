@@ -11,6 +11,7 @@
     var paymentApproved = cardOnDeliveryPayment?.Status is Orofoods.Web.Models.Payments.PaymentStatus.Approved
         or Orofoods.Web.Models.Payments.PaymentStatus.Paid;
     var pointPaymentEnabled = ViewBag.PointPaymentEnabled is bool pointEnabled && pointEnabled;
+    var pointNewChargesEnabled = ViewBag.PointNewChargesEnabled is bool newChargesEnabled && newChargesEnabled;
     var pointAssignments = ViewBag.PointEligibleAssignments as IReadOnlyList<Orofoods.Web.Models.Payments.DriverPaymentTerminalAssignment> ?? [];
     var pointChargeBlockReason = ViewBag.PointChargeBlockReason as string;
     var pointAttemptActive = cardOnDeliveryPayment?.Gateway == "MercadoPagoPoint" && cardOnDeliveryPayment.Status is Orofoods.Web.Models.Payments.PaymentStatus.Pending
@@ -234,7 +235,7 @@
                             }
                         }
                     }
-                    @if (!paymentApproved && !pointAttemptActive && pointChargeBlockReason is null && pointAssignments.Count > 0)
+                    @if (pointNewChargesEnabled && !paymentApproved && !pointAttemptActive && pointChargeBlockReason is null && pointAssignments.Count > 0)
                     {
                         <form asp-action="StartPointCharge" method="post" class="d-flex flex-wrap gap-2">
                             <input type="hidden" name="id" value="@Model.Id" />

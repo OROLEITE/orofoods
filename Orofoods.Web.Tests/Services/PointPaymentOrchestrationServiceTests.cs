@@ -262,6 +262,116 @@ public sealed class PointPaymentOrchestrationServiceTests
     }
 
     [Fact]
+    public async Task Production_charge_suspension_blocks_new_orders_but_keeps_existing_reconciliation_and_resumption_available()
+    {
+        await using var pendingDb = await TestDbContextFactory.CreateAsync();
+        var pending = await AddPendingOrderAsync(pendingDb);
+        var provider = new FakePointProvider
+        {
+            StatusResult = CreatedResult with
+            {
+                State = PointPaymentState.Processing,
+                PaymentStatus = PaymentStatus.Processing,
+                GatewayOrderId = "MP-POINT-ORDER-EXISTING",
+                ExternalReference = $"oro-order-{pending.Order.Id}-attempt-{pending.Payment.Id}",
+                TotalAmount = pending.Payment.Amount,
+                ProviderStatus = "at_terminal",
+                ProviderStatusDetail = "waiting_for_payment"
+            }
+        };
+        pending.Payment.Gateway = "MercadoPagoPoint";
+        pending.Payment.GatewayOrderId = "MP-POINT-ORDER-EXISTING";
+        pending.Payment.GatewayPaymentId = "MP-POINT-PAYMENT-EXISTING";
+        pending.Payment.ExternalReference = $"oro-order-{pending.Order.Id}-attempt-{pending.Payment.Id}";
+        pending.Payment.Status = PaymentStatus.Processing;
+        await pendingDb.SaveChangesAsync();
+        var suspendedExisting = CreateService(pendingDb, provider, environmentName: "Production", productionEnabled: true,
+            cardOnDeliveryEnabled: false);
+
+        await using var newOrderDb = await TestDbContextFactory.CreateAsync();
+        var newOrder = await AddPendingOrderAsync(newOrderDb);
+        var suspended = CreateService(newOrderDb, provider, environmentName: "Production", productionEnabled: true,
+            cardOnDeliveryEnabled: false);
+
+        var blocked = await suspended.StartChargeAsync(newOrder.Order.Id, newOrder.Assignment.Id, RequestKey);
+        var reconciled = await suspendedExisting.RefreshAsync(pending.Payment.Id);
+
+        Assert.False(blocked.Succeeded);
+        Assert.Equal("POINT_NEW_CHARGES_SUSPENDED", blocked.ErrorCode);
+        Assert.Equal(0, provider.CreateCalls);
+        Assert.True(reconciled.Succeeded);
+        Assert.Equal(PaymentStatus.Processing, reconciled.Payment!.Status);
+        Assert.Equal(1, provider.GetCalls);
+
+        newOrderDb.ChangeTracker.Clear();
+        var unchangedPayment = await newOrderDb.Payments.SingleAsync(x => x.OrderId == newOrder.Order.Id);
+        Assert.Equal(PaymentStatus.Pending, unchangedPayment.Status);
+        Assert.Null(unchangedPayment.Gateway);
+        Assert.Null(unchangedPayment.IdempotencyKey);
+        Assert.Empty(await newOrderDb.PointPaymentAuditEvents.Where(x => x.OrderId == newOrder.Order.Id).ToListAsync());
+
+        var resumed = CreateService(newOrderDb, provider, environmentName: "Production", productionEnabled: true,
+            cardOnDeliveryEnabled: true);
+        var resumedCharge = await resumed.StartChargeAsync(newOrder.Order.Id, newOrder.Assignment.Id, RequestKey);
+
+        Assert.True(resumedCharge.Succeeded, $"{resumedCharge.ErrorCode}: {resumedCharge.ErrorMessage}");
+        Assert.Equal(1, provider.CreateCalls);
+    }
+
+    [Fact]
+    public async Task Cancel_request_does_not_mark_payment_cancelled_until_reconciliation_confirms_it()
+    {
+        await using var db = await TestDbContextFactory.CreateAsync();
+        var seed = await AddPendingOrderAsync(db);
+        seed.Payment.Gateway = "MercadoPagoPoint";
+        seed.Payment.GatewayOrderId = "MP-POINT-ORDER-1";
+        seed.Payment.GatewayPaymentId = "MP-POINT-PAYMENT-1";
+        seed.Payment.ExternalReference = $"oro-order-{seed.Order.Id}-attempt-{seed.Payment.Id}";
+        var provider = new FakePointProvider
+        {
+            CancelResult = CreatedResult with { PaymentStatus = PaymentStatus.Cancelled, ProviderStatus = "canceled" },
+            StatusResult = CreatedResult with
+            {
+                State = PointPaymentState.Processing,
+                PaymentStatus = PaymentStatus.Processing,
+                GatewayOrderId = seed.Payment.GatewayOrderId,
+                ExternalReference = seed.Payment.ExternalReference,
+                TotalAmount = seed.Payment.Amount,
+                ProviderStatus = "at_terminal",
+                ProviderStatusDetail = "cancellation_requested"
+            }
+        };
+        await db.SaveChangesAsync();
+        var sut = CreateService(db, provider, environmentName: "Production", productionEnabled: true,
+            cardOnDeliveryEnabled: false);
+
+        var request = await sut.CancelAsync(seed.Payment.Id);
+
+        Assert.True(request.Succeeded);
+        Assert.Equal(PaymentStatus.Processing, request.Payment!.Status);
+        Assert.Equal(1, provider.CancelCalls);
+        Assert.Equal(1, provider.GetCalls);
+        Assert.Equal(PaymentStatus.Processing, (await db.Payments.SingleAsync(x => x.Id == seed.Payment.Id)).Status);
+        Assert.Contains(await db.PointPaymentAuditEvents.Where(x => x.PaymentId == seed.Payment.Id).ToListAsync(),
+            audit => audit.ResultCode == "POINT_CANCEL_REQUESTED");
+
+        provider.StatusResult = provider.StatusResult with
+        {
+            State = PointPaymentState.Cancelled,
+            PaymentStatus = PaymentStatus.Cancelled,
+            ProviderStatus = "canceled",
+            ProviderStatusDetail = "canceled"
+        };
+        var confirmation = await sut.RefreshAsync(seed.Payment.Id);
+
+        Assert.True(confirmation.Succeeded);
+        Assert.Equal(PaymentStatus.Cancelled, confirmation.Payment!.Status);
+        var statusAudit = await db.PointPaymentAuditEvents.Where(x => x.PaymentId == seed.Payment.Id
+            && x.ResultCode == "POINT_STATUS_RECONCILED").OrderBy(x => x.OccurredAt).ToListAsync();
+        Assert.Equal([PaymentStatus.Processing, PaymentStatus.Cancelled], statusAudit.Select(x => x.NewStatus));
+    }
+
+    [Fact]
     public async Task StartChargeAsync_rejects_a_different_terminal_before_provider_call()
     {
         await using var db = await TestDbContextFactory.CreateAsync();
@@ -876,8 +986,10 @@ public sealed class PointPaymentOrchestrationServiceTests
         private readonly List<PointPaymentRequest> _requests = [];
         private readonly HashSet<string> _externalOrdersByIdempotencyKey = [];
         private int _createCalls;
+        private int _cancelCalls;
 
         public int CreateCalls => Volatile.Read(ref _createCalls);
+        public int CancelCalls => Volatile.Read(ref _cancelCalls);
         public bool FailFirstCreate { get; init; }
         public bool LoseFirstCreateResponse { get; init; }
         public bool OmitTotalAmountOnCreate { get; init; }
@@ -892,6 +1004,7 @@ public sealed class PointPaymentOrchestrationServiceTests
         public TaskCompletionSource ExpectedCreateCallsEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseCreate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public PointPaymentResult StatusResult { get; set; } = CreatedResult;
+        public PointPaymentResult CancelResult { get; init; } = CreatedResult;
         public int GetCalls { get; private set; }
         public ApplicationDbContext? ObservedDb { get; init; }
         public bool ProviderCallObservedActiveTransaction { get; private set; }
@@ -927,8 +1040,11 @@ public sealed class PointPaymentOrchestrationServiceTests
             return Task.FromResult(StatusResult with { GatewayOrderId = externalPaymentId });
         }
 
-        public Task<PointPaymentResult> CancelPendingPaymentAsync(string externalPaymentId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(StatusResult with { GatewayOrderId = externalPaymentId });
+        public Task<PointPaymentResult> CancelPendingPaymentAsync(string externalPaymentId, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _cancelCalls);
+            return Task.FromResult(CancelResult with { GatewayOrderId = externalPaymentId });
+        }
     }
 
     private static readonly PointPaymentResult CreatedResult = new(
