@@ -56,41 +56,67 @@ public sealed class WmcPointReceivablesReaderTests
     }
 
     [Fact]
-    public async Task Does_not_call_Firebird_when_read_flag_or_environment_is_not_Staging()
+    public async Task Production_read_stays_disabled_until_both_explicit_flags_are_enabled()
     {
         var firebird = new CapturingFirebirdReader(CreateRows());
-        var disabledByFlag = CreateReader(firebird, wmcReadEnabled: false);
-        var result = await disabledByFlag.ReadAsync(new PointReceivablesFilter
+        var disabledByReportFlag = CreateReader(firebird, wmcReadEnabled: false, environmentName: "Production");
+        var reportFlagResult = await disabledByReportFlag.ReadAsync(new PointReceivablesFilter
         {
             DateFrom = new DateOnly(2026, 12, 1),
             DateTo = new DateOnly(2026, 12, 15)
         });
 
-        Assert.Equal(WmcPointReceivablesReadStatus.Disabled, result.Status);
+        Assert.Equal(WmcPointReceivablesReadStatus.Disabled, reportFlagResult.Status);
         Assert.Equal(0, firebird.Calls);
 
-        var nonStaging = new WmcPointReceivablesReader(
+        var disabledByFirebirdFlag = CreateReader(
             firebird,
-            Options.Create(new WmcFirebirdOptions { Enabled = true }),
-            Options.Create(new WmcPointReceivablesOptions { Enabled = true }),
-            new TestHostEnvironment("Production"),
-            NullLogger<WmcPointReceivablesReader>.Instance);
-        var productionResult = await nonStaging.ReadAsync(new PointReceivablesFilter
+            firebirdEnabled: false,
+            environmentName: "Production");
+        var firebirdFlagResult = await disabledByFirebirdFlag.ReadAsync(new PointReceivablesFilter
         {
             DateFrom = new DateOnly(2026, 12, 1),
             DateTo = new DateOnly(2026, 12, 15)
         });
 
-        Assert.Equal(WmcPointReceivablesReadStatus.Disabled, productionResult.Status);
+        Assert.Equal(WmcPointReceivablesReadStatus.Disabled, firebirdFlagResult.Status);
         Assert.Equal(0, firebird.Calls);
     }
 
-    private static WmcPointReceivablesReader CreateReader(CapturingFirebirdReader reader, bool wmcReadEnabled = true) =>
+    [Fact]
+    public async Task Production_reads_WMC_invoices_when_both_explicit_flags_are_enabled()
+    {
+        var firebird = new CapturingFirebirdReader(CreateRows());
+        var reader = CreateReader(firebird, environmentName: "Production");
+
+        var result = await reader.ReadAsync(new PointReceivablesFilter
+        {
+            DateFrom = new DateOnly(2026, 12, 1),
+            DateTo = new DateOnly(2026, 12, 15)
+        });
+
+        Assert.Equal(WmcPointReceivablesReadStatus.Available, result.Status);
+        Assert.Equal(new[] { "NF-101", "NF-102" }, result.Invoices.Select(invoice => invoice.InvoiceNumber));
+        Assert.Equal(1, firebird.Calls);
+    }
+
+    [Fact]
+    public void WMC_report_read_is_disabled_by_default()
+    {
+        Assert.False(new WmcPointReceivablesOptions().Enabled);
+        Assert.False(new WmcFirebirdOptions().Enabled);
+    }
+
+    private static WmcPointReceivablesReader CreateReader(
+        CapturingFirebirdReader reader,
+        bool wmcReadEnabled = true,
+        bool firebirdEnabled = true,
+        string environmentName = "Staging") =>
         new(
             reader,
-            Options.Create(new WmcFirebirdOptions { Enabled = true }),
+            Options.Create(new WmcFirebirdOptions { Enabled = firebirdEnabled }),
             Options.Create(new WmcPointReceivablesOptions { Enabled = wmcReadEnabled }),
-            new TestHostEnvironment("Staging"),
+            new TestHostEnvironment(environmentName),
             NullLogger<WmcPointReceivablesReader>.Instance);
 
     private static DataTable CreateRows()

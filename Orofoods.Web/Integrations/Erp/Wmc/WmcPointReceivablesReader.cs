@@ -39,7 +39,7 @@ public sealed class WmcPointReceivablesReader(
         PointReceivablesFilter filter,
         CancellationToken cancellationToken = default)
     {
-        if (!environment.IsStaging()
+        if ((!environment.IsStaging() && !environment.IsProduction())
             || !reportOptions.Value.Enabled
             || !firebirdOptions.Value.Enabled)
             return new(WmcPointReceivablesReadStatus.Disabled, []);

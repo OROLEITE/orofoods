@@ -197,9 +197,11 @@ public sealed class PointReceivablesSyncWorkerRegistrationTests
     [Theory]
     [InlineData("Staging", true, true)]
     [InlineData("Staging", false, false)]
+    [InlineData("Production", true, true)]
+    [InlineData("Production", false, false)]
     [InlineData("Development", true, false)]
-    [InlineData("Production", true, false)]
-    public void Worker_registration_requires_staging_and_the_receivables_flag(
+    [InlineData("Test", true, false)]
+    public void Worker_registration_requires_staging_or_production_and_the_receivables_flag(
         string environmentName,
         bool syncEnabled,
         bool expected)
@@ -219,8 +221,10 @@ public sealed class PointReceivablesSyncWorkerRegistrationTests
         Assert.Equal(expected, registered);
     }
 
-    [Fact]
-    public void Registering_receivables_sync_alone_does_not_register_a_point_payment_provider()
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public void Receivables_sync_flag_alone_registers_only_read_only_worker(string environmentName)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -228,15 +232,29 @@ public sealed class PointReceivablesSyncWorkerRegistrationTests
                 ["PointReceivables:SyncEnabled"] = "true",
                 ["Payments:MercadoPagoPointEnabled"] = "false",
                 ["Payments:MercadoPagoPointStagingRealEnabled"] = "false",
+                ["Payments:MercadoPagoPointProductionEnabled"] = "false",
                 ["Payments:CardOnDeliveryEnabled"] = "false"
             })
             .Build();
         var services = new ServiceCollection();
-        services.AddIfEnabled(new TestHostEnvironment("Staging"), configuration);
+        services.AddIfEnabled(new TestHostEnvironment(environmentName), configuration);
 
         var hostedService = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IHostedService));
         Assert.Equal(typeof(MercadoPagoPointReceivablesSyncWorker), hostedService.ImplementationType);
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(IPointPaymentProvider));
+    }
+
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public void Receivables_worker_is_not_registered_when_flag_is_missing(string environmentName)
+    {
+        var services = new ServiceCollection();
+        services.AddIfEnabled(new TestHostEnvironment(environmentName), new ConfigurationBuilder().Build());
+
+        Assert.DoesNotContain(services, descriptor =>
+            descriptor.ServiceType == typeof(IHostedService)
+            && descriptor.ImplementationType == typeof(MercadoPagoPointReceivablesSyncWorker));
     }
 }
 
@@ -261,6 +279,50 @@ public sealed class MercadoPagoPointReceivablesSyncTests
 
         Assert.Equal(1, client.SearchCalls);
         Assert.Equal("manual-1", Assert.Single(await database.Context.MercadoPagoPointReceivables.Select(x => x.PaymentId).ToListAsync()));
+    }
+
+    [Fact]
+    public async Task Sync_runs_in_production_with_only_the_receivables_flag_and_keeps_association_disabled()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var client = new FakeSearchClient
+        {
+            Results = [Payment("manual-production", "pos_payment", null, "approved", 0m, "DEVICE-1")]
+        };
+        var service = CreateService(
+            database.Context,
+            client,
+            new FixedTimeProvider(new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero)),
+            syncEnabled: true,
+            environment: "Production");
+
+        await service.SynchronizeAsync();
+
+        var saved = Assert.Single(await database.Context.MercadoPagoPointReceivables.ToListAsync());
+        Assert.Equal("manual-production", saved.PaymentId);
+        Assert.Equal(MercadoPagoPointAssociationResult.Disabled, saved.AssociationResult);
+        Assert.Null(saved.SuggestedInvoiceId);
+        Assert.Null(saved.RomaneioNumber);
+        Assert.Equal(0, await database.Context.Payments.CountAsync());
+        Assert.Equal(1, client.SearchCalls);
+    }
+
+    [Fact]
+    public async Task Production_sync_requires_its_explicit_receivables_flag()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var client = new FakeSearchClient();
+        var service = CreateService(
+            database.Context,
+            client,
+            new FixedTimeProvider(DateTimeOffset.UtcNow),
+            syncEnabled: false,
+            environment: "Production");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SynchronizeAsync());
+
+        Assert.Equal(0, client.SearchCalls);
+        Assert.Empty(await database.Context.MercadoPagoPointReceivables.ToListAsync());
     }
 
     [Fact]
