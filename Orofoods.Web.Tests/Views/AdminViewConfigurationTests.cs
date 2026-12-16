@@ -46,9 +46,10 @@ public class AdminViewConfigurationTests
         Assert.Contains("margin-left: var(--admin-sidebar-width)", styles);
         Assert.Contains("width: calc(100% - var(--admin-sidebar-width))", styles);
         Assert.Contains("margin-left: var(--admin-sidebar-collapsed-width)", styles);
-        Assert.Equal(6, navigation.Split("class=\"admin-nav-group").Length - 1);
+        Assert.Equal(7, navigation.Split("class=\"admin-nav-group").Length - 1);
         Assert.Contains("admin-nav-link admin-nav-link--nested @Active(\"Reports\")", navigation);
         Assert.Contains("admin-nav-link admin-nav-link--nested @Active(\"Integrations\")", navigation);
+        Assert.Contains("asp-controller=\"PointReceivables\" asp-action=\"Index\"", navigation);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Orofoods.Web.Services.Payments;
+using Microsoft.Extensions.Configuration;
 using System.Reflection;
 using System.Text.Json;
 
@@ -62,5 +63,42 @@ public sealed class DisabledPointPaymentProviderTests
         Assert.False(payments.GetProperty("MercadoPagoPointEnabled").GetBoolean());
         Assert.False(payments.GetProperty("MercadoPagoPointStagingRealEnabled").GetBoolean());
         Assert.False(options.Enabled);
+    }
+
+    [Fact]
+    public void DefaultConfiguration_DisablesPointReceivablesSynchronization()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "Orofoods.Web", "appsettings.json")));
+
+        Assert.True(document.RootElement.TryGetProperty("PointReceivables", out var pointReceivables));
+        Assert.False(pointReceivables.GetProperty("SyncEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Enabling_only_receivables_sync_keeps_charge_and_cancel_provider_disabled_when_payment_flags_are_false()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PointReceivables:SyncEnabled"] = "true",
+                ["Payments:MercadoPagoPointEnabled"] = "false",
+                ["Payments:MercadoPagoPointStagingRealEnabled"] = "false",
+                ["Payments:CardOnDeliveryEnabled"] = "false"
+            })
+            .Build();
+
+        Assert.True(configuration.GetValue<bool>("PointReceivables:SyncEnabled"));
+        Assert.False(configuration.GetValue<bool>(MercadoPagoPointOptions.ConfigurationKey));
+        Assert.False(configuration.GetValue<bool>("Payments:MercadoPagoPointStagingRealEnabled"));
+        Assert.False(configuration.GetValue<bool>("Payments:CardOnDeliveryEnabled"));
+
+        var provider = new DisabledPointPaymentProvider();
+        var charge = await provider.CreateTerminalPaymentAsync(new PointPaymentRequest(
+            10, 20, 30, 125.50m, "device-test", null, null, "test-idempotency-key"));
+        var cancellation = await provider.CancelPendingPaymentAsync("point-payment-test");
+
+        Assert.Equal(PointPaymentState.Disabled, charge.State);
+        Assert.Equal(PointPaymentState.Disabled, cancellation.State);
     }
 }

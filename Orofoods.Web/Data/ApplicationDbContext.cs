@@ -38,6 +38,8 @@ public class ApplicationDbContext(DbContextOptions options) : IdentityDbContext<
     public DbSet<PointPaymentAuditEvent> PointPaymentAuditEvents => Set<PointPaymentAuditEvent>();
     public DbSet<PaymentTerminal> PaymentTerminals => Set<PaymentTerminal>();
     public DbSet<DriverPaymentTerminalAssignment> DriverPaymentTerminalAssignments => Set<DriverPaymentTerminalAssignment>();
+    public DbSet<MercadoPagoPointReceivable> MercadoPagoPointReceivables => Set<MercadoPagoPointReceivable>();
+    public DbSet<MercadoPagoPointReceivablesSyncState> MercadoPagoPointReceivablesSyncStates => Set<MercadoPagoPointReceivablesSyncState>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<OrderStatusHistory> OrderStatusHistories => Set<OrderStatusHistory>();
     public DbSet<ProductInventory> ProductInventories => Set<ProductInventory>();
@@ -315,6 +317,17 @@ public class ApplicationDbContext(DbContextOptions options) : IdentityDbContext<
         builder.Entity<Driver>().HasIndex(x => x.Name);
         builder.Entity<PaymentTerminal>().HasIndex(x => new { x.Provider, x.DeviceId }).IsUnique().HasFilter("\"DeviceId\" IS NOT NULL");
         builder.Entity<DriverPaymentTerminalAssignment>().HasIndex(x => x.PaymentTerminalId).IsUnique().HasFilter("\"EndedAt\" IS NULL");
+        builder.Entity<MercadoPagoPointReceivable>().HasIndex(x => x.PaymentId).IsUnique();
+        builder.Entity<MercadoPagoPointReceivable>().HasIndex(x => new { x.PaymentDateUtcTicks, x.PaymentId });
+        builder.Entity<MercadoPagoPointReceivable>().HasIndex(x => new { x.Status, x.PaymentDateUtcTicks });
+        builder.Entity<MercadoPagoPointReceivable>().HasIndex(x => x.PosId);
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.GrossAmount).HasPrecision(12, 2);
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.FeeAmount).HasPrecision(12, 2);
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.NetAmount).HasPrecision(12, 2);
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.RefundedAmount).HasPrecision(12, 2);
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.Origin).HasConversion<string>();
+        builder.Entity<MercadoPagoPointReceivable>().Property(x => x.AssociationResult).HasConversion<string>();
+        builder.Entity<MercadoPagoPointReceivablesSyncState>().HasKey(x => x.Id);
         builder.Entity<DriverPaymentTerminalAssignment>()
             .HasOne(x => x.Driver)
             .WithMany(x => x.PaymentTerminalAssignments)

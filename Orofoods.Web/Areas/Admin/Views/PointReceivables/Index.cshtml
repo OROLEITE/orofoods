@@ -1,0 +1,254 @@
+@model Orofoods.Web.ViewModels.Finance.PointReceivablesReportViewModel
+@using System.Globalization
+@using Orofoods.Web.Models.Payments
+@using Orofoods.Web.Integrations.Erp.Wmc
+@{
+    ViewData["Title"] = "Recebimentos Point";
+    var currency = CultureInfo.GetCultureInfo("pt-BR");
+    var associationOptions = Enum.GetValues<MercadoPagoPointAssociationResult>();
+}
+
+@section Head {
+    <link rel="stylesheet" href="~/css/point-receivables.css" asp-append-version="true" />
+}
+
+<main class="point-receivables-page">
+    <header class="point-receivables-heading">
+        <div>
+            <p class="point-receivables-eyebrow">Administração / Financeiro</p>
+            <h1>Recebimentos Point</h1>
+            <p>Pagamentos Mercado Pago Point e evidências de associação com NF-e do WMC.</p>
+        </div>
+        <div class="point-receivables-actions">
+            <a class="btn point-action-button" asp-action="Excel"
+               asp-route-dateFrom="@Model.Filter.DateFrom?.ToString("yyyy-MM-dd")"
+               asp-route-dateTo="@Model.Filter.DateTo?.ToString("yyyy-MM-dd")"
+               asp-route-driverId="@Model.Filter.DriverId" asp-route-wmcDriverCode="@Model.Filter.WmcDriverCode"
+               asp-route-romaneio="@Model.Filter.Romaneio"
+               asp-route-status="@Model.Filter.Status" asp-route-associationResult="@Model.Filter.AssociationResult">Excel</a>
+            <a class="btn point-action-button" asp-action="Pdf"
+               asp-route-dateFrom="@Model.Filter.DateFrom?.ToString("yyyy-MM-dd")"
+               asp-route-dateTo="@Model.Filter.DateTo?.ToString("yyyy-MM-dd")"
+               asp-route-driverId="@Model.Filter.DriverId" asp-route-wmcDriverCode="@Model.Filter.WmcDriverCode"
+               asp-route-romaneio="@Model.Filter.Romaneio"
+               asp-route-status="@Model.Filter.Status" asp-route-associationResult="@Model.Filter.AssociationResult">PDF</a>
+        </div>
+    </header>
+
+    @if (!Model.SyncEnabled)
+    {
+        <div class="point-report-notice" role="status">
+            <strong>Sincronização automática desativada.</strong> A tela apresenta somente transações já armazenadas.
+        </div>
+    }
+    @if (!Model.AssociationEnabled)
+    {
+        <div class="point-report-notice point-report-notice--muted" role="status">
+            <strong>Associação automática desativada.</strong> O terminal e o motorista ainda precisam de comprovação conjunta; resultados exibidos não representam uma baixa ou conciliação.
+        </div>
+    }
+
+    <nav class="point-date-shortcuts" aria-label="Atalhos de período">
+        <a asp-action="Index" asp-route-range="today">Hoje</a>
+        <a asp-action="Index" asp-route-range="yesterday">Ontem</a>
+        <a asp-action="Index" asp-route-range="last7days">Últimos 7 dias</a>
+        <a asp-action="Index" asp-route-range="month">Mês atual</a>
+    </nav>
+
+    <form method="get" class="point-report-filters">
+        <div>
+            <label for="dateFrom">Data inicial</label>
+            <input id="dateFrom" name="dateFrom" type="date" value="@Model.Filter.DateFrom?.ToString("yyyy-MM-dd")" class="form-control" />
+        </div>
+        <div>
+            <label for="dateTo">Data final</label>
+            <input id="dateTo" name="dateTo" type="date" value="@Model.Filter.DateTo?.ToString("yyyy-MM-dd")" class="form-control" />
+        </div>
+        <div>
+            <label for="driverId">Motorista do vínculo Point</label>
+            <select id="driverId" name="driverId" asp-items="Model.Drivers" class="form-select">
+                <option value="">Todos</option>
+            </select>
+        </div>
+        <div>
+            <label for="wmcDriverCode">Motorista WMC (código)</label>
+            <input id="wmcDriverCode" name="wmcDriverCode" value="@Model.Filter.WmcDriverCode" class="form-control" maxlength="80" />
+        </div>
+        <div>
+            <label for="romaneio">Romaneio</label>
+            <input id="romaneio" name="romaneio" value="@Model.Filter.Romaneio" class="form-control" maxlength="80" />
+        </div>
+        <div>
+            <label for="status">Status</label>
+            <select id="status" name="status" class="form-select">
+                <option value="">Todos</option>
+                @foreach (var value in new[] { "approved", "pending", "in_process", "rejected", "cancelled", "refunded", "charged_back" })
+                {
+                    <option value="@value" selected="@(Model.Filter.Status == value ? "selected" : null)">@value</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label for="associationResult">Resultado da associação</label>
+            <select id="associationResult" name="associationResult" class="form-select">
+                <option value="">Todos</option>
+                @foreach (var result in associationOptions)
+                {
+                    <option value="@result" selected="@(Model.Filter.AssociationResult == result ? "selected" : null)">@AssociationLabel(result)</option>
+                }
+            </select>
+        </div>
+        <div class="point-filter-submit">
+            <button class="btn point-action-button" type="submit">Aplicar filtros</button>
+            <a class="btn point-clear-button" asp-action="Index">Limpar</a>
+        </div>
+    </form>
+
+    <section class="point-report-totals" aria-label="Totais filtrados">
+        <article><span>Transações</span><strong>@Model.Report.Rows.Count</strong></article>
+        <article><span>Valor bruto</span><strong>@Model.Report.GrossTotal.ToString("C", currency)</strong></article>
+        <article><span>Taxas informadas</span><strong>@Model.Report.FeeTotal.ToString("C", currency)</strong></article>
+        <article><span>Valor líquido informado</span><strong>@Model.Report.NetTotal.ToString("C", currency)</strong></article>
+    </section>
+    <p class="point-report-footnote">Taxas e valores líquidos podem não estar disponíveis em todos os registros; nesses casos, a linha exibe “N/I”. Totais somam apenas valores informados.</p>
+
+    <section class="point-report-table-wrap" aria-label="Transações Mercado Pago Point">
+        <table class="table point-report-table">
+            <thead>
+                <tr>
+                    <th>Data/hora</th>
+                    <th>ID pagamento / origem</th>
+                    <th>Terminal físico</th>
+                    <th>POS</th>
+                    <th>Loja</th>
+                    <th>Origem</th>
+                    <th>Modalidade</th>
+                    <th>Bruto</th>
+                    <th>Taxas</th>
+                    <th>Líquido</th>
+                    <th>Status</th>
+                    <th>Associação</th>
+                    <th>Motorista / romaneio</th>
+                    <th>NF sugerida</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.Report.Rows.Count == 0)
+                {
+                    <tr><td colspan="14" class="point-report-empty">Nenhuma transação encontrada para os filtros informados.</td></tr>
+                }
+                else
+                {
+                    @foreach (var row in Model.Report.Rows)
+                    {
+                        <tr>
+                            <td>@row.PaymentDate.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                            <td>
+                                <strong>@row.PaymentId</strong>
+                                @if (!string.IsNullOrWhiteSpace(row.MercadoPagoOrderId))
+                                {
+                                    <small>Order MP: @row.MercadoPagoOrderId</small>
+                                }
+                                @if (row.OrofoodsOrderId.HasValue)
+                                {
+                                    <small>Pedido Orofoods: @row.OrofoodsOrderId</small>
+                                }
+                                @if (row.OrofoodsPaymentAttemptId.HasValue)
+                                {
+                                    <small>Tentativa Point: @row.OrofoodsPaymentAttemptId</small>
+                                }
+                            </td>
+                            <td>@row.TerminalLabel</td>
+                            <td>@(row.PosId ?? "—")</td>
+                            <td>@(row.StoreId ?? "—")</td>
+                            <td>@row.OriginLabel</td>
+                            <td>@row.ModalityLabel</td>
+                            <td>@row.GrossAmount.ToString("C", currency)</td>
+                            <td>@(row.FeeAmount?.ToString("C", currency) ?? "N/I")</td>
+                            <td>@(row.NetAmount?.ToString("C", currency) ?? "N/I")</td>
+                            <td><span class="point-status">@row.Status</span></td>
+                            <td>@row.AssociationLabel</td>
+                            <td>
+                                @(row.DriverName ?? "—")
+                                @if (!string.IsNullOrWhiteSpace(row.RomaneioNumber))
+                                {
+                                    <small>@row.RomaneioNumber</small>
+                                }
+                            </td>
+                            <td>@(row.SuggestedInvoiceId ?? "—")</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </section>
+
+    <section class="point-report-wmc" aria-labelledby="point-wmc-heading">
+        <header>
+            <div>
+                <p class="point-receivables-eyebrow">WMC Firebird · somente leitura</p>
+                <h2 id="point-wmc-heading">NF-e autorizadas por romaneio</h2>
+                <p>CODCPAGTO e sua descrição são dados da nota; não indicam a modalidade efetivamente recebida.</p>
+                <p>O período WMC usa a data do romaneio (R.DATA); o período Point usa a data do pagamento.</p>
+            </div>
+            <span>@Model.Report.WmcInvoices.Count notas</span>
+        </header>
+        @if (Model.Report.WmcReadStatus == WmcPointReceivablesReadStatus.Disabled)
+        {
+            <div class="point-report-notice point-report-notice--muted" role="status">Leitura WMC habilitada somente em Staging e desativada por padrão.</div>
+        }
+        else if (Model.Report.WmcReadStatus == WmcPointReceivablesReadStatus.Unavailable)
+        {
+            <div class="point-report-notice" role="status">Não foi possível consultar as NF-e WMC nesta solicitação. Os pagamentos Point continuam disponíveis.</div>
+        }
+        else if (Model.Report.WmcInvoices.Count == 0)
+        {
+            <p class="point-report-empty">Nenhuma NF-e autorizada encontrada para o período e filtros informados.</p>
+        }
+        else
+        {
+            <div class="point-report-table-wrap">
+                <table class="table point-report-table point-report-table--wmc">
+                    <thead>
+                        <tr>
+                            <th>Romaneio</th><th>Data romaneio</th><th>Motorista WMC</th><th>Pedido</th><th>Venda</th>
+                            <th>Nº NF</th><th>Cliente (código)</th><th>Data faturamento</th><th>Valor NF</th>
+                            <th>Condição da NF</th><th>STATUS_NFE</th><th>DATACANCELAMENTO</th><th>Associação</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var invoice in Model.Report.WmcInvoices)
+                        {
+                            <tr>
+                                <td>@invoice.RomaneioNumber</td>
+                                <td>@invoice.RomaneioDate.ToString("dd/MM/yyyy HH:mm")</td>
+                                <td>@(invoice.WmcDriverCode ?? "—")</td>
+                                <td>@(invoice.OrderNumber ?? "—")</td>
+                                <td>@(invoice.SaleNumber ?? "—")</td>
+                                <td>@(invoice.InvoiceNumber ?? "—")</td>
+                                <td>@(invoice.CustomerCode ?? "—")</td>
+                                <td>@(invoice.InvoiceDate?.ToString("dd/MM/yyyy HH:mm") ?? "—")</td>
+                                <td>@(invoice.GrossAmount?.ToString("C", currency) ?? "N/I")</td>
+                                <td>@(invoice.PaymentConditionCode ?? "—") · @(invoice.PaymentConditionDescription ?? "não informada")</td>
+                                <td>@invoice.NfeStatus</td>
+                                <td>@(invoice.CancellationDate?.ToString("dd/MM/yyyy HH:mm") ?? "—")</td>
+                                <td>Associação desativada</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</main>
+
+@functions {
+    private static string AssociationLabel(MercadoPagoPointAssociationResult result) => result switch
+    {
+        MercadoPagoPointAssociationResult.SuggestedInvoice => "NF sugerida",
+        MercadoPagoPointAssociationResult.Ambiguous => "Ambígua",
+        MercadoPagoPointAssociationResult.NoMatch => "Sem correspondência",
+        MercadoPagoPointAssociationResult.OriginUnidentified => "Origem não identificada",
+        _ => "Associação desativada"
+    };
+}

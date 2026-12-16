@@ -1,0 +1,106 @@
+.point-receivables-page {
+    display: grid;
+    gap: 1.1rem;
+    color: var(--admin-text, #e5e7eb);
+}
+
+.point-receivables-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.35rem;
+    border: 1px solid rgba(148, 163, 184, .2);
+    border-radius: 1rem;
+    background: linear-gradient(135deg, rgba(15, 23, 42, .96), rgba(17, 24, 39, .88));
+}
+
+.point-receivables-heading h1 {
+    margin: 0;
+    color: #f8fafc;
+    font-size: clamp(1.5rem, 2.3vw, 2rem);
+    font-weight: 750;
+}
+
+.point-receivables-heading p { margin: .35rem 0 0; color: #a8b4c5; }
+.point-receivables-heading .point-receivables-eyebrow { color: #67e8f9; font-size: .76rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.point-receivables-actions { display: flex; gap: .55rem; flex-wrap: wrap; }
+
+.point-action-button {
+    border: 1px solid #22d3ee;
+    background: #0891b2;
+    color: #ecfeff;
+    font-weight: 700;
+}
+
+.point-action-button:hover, .point-action-button:focus-visible {
+    border-color: #67e8f9;
+    background: #06b6d4;
+    color: #082f49;
+}
+
+.point-clear-button, .point-date-shortcuts a {
+    border: 1px solid rgba(148, 163, 184, .35);
+    background: rgba(15, 23, 42, .74);
+    color: #dbeafe;
+}
+
+.point-clear-button:hover, .point-date-shortcuts a:hover { border-color: #22d3ee; color: #67e8f9; }
+
+.point-report-notice {
+    padding: .9rem 1rem;
+    border: 1px solid rgba(34, 211, 238, .35);
+    border-radius: .75rem;
+    background: rgba(8, 47, 73, .42);
+    color: #cffafe;
+}
+
+.point-report-notice--muted { border-color: rgba(148, 163, 184, .28); background: rgba(30, 41, 59, .55); color: #cbd5e1; }
+.point-date-shortcuts { display: flex; gap: .5rem; flex-wrap: wrap; }
+.point-date-shortcuts a { padding: .5rem .85rem; border-radius: 999px; text-decoration: none; font-size: .88rem; font-weight: 650; }
+
+.point-report-filters {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(130px, 1fr));
+    gap: .85rem;
+    align-items: end;
+    padding: 1rem;
+    border: 1px solid rgba(148, 163, 184, .2);
+    border-radius: .9rem;
+    background: rgba(15, 23, 42, .8);
+}
+
+.point-report-filters label { display: block; margin-bottom: .35rem; color: #cbd5e1; font-size: .82rem; font-weight: 650; }
+.point-report-filters .form-control, .point-report-filters .form-select { min-height: 2.55rem; border-color: #475569; background-color: #111827; color: #e2e8f0; }
+.point-report-filters option { background: #111827; color: #e2e8f0; }
+.point-filter-submit { display: flex; gap: .45rem; }
+.point-report-totals { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: .75rem; }
+.point-report-totals article { display: grid; gap: .25rem; padding: 1rem; border: 1px solid rgba(148, 163, 184, .2); border-radius: .8rem; background: rgba(15, 23, 42, .84); }
+.point-report-totals span { color: #94a3b8; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.point-report-totals strong { color: #f8fafc; font-size: 1.2rem; }
+.point-report-footnote { margin: -.55rem 0 0; color: #94a3b8; font-size: .82rem; }
+.point-report-table-wrap { overflow: auto; border: 1px solid rgba(148, 163, 184, .2); border-radius: .9rem; background: rgba(15, 23, 42, .86); }
+.point-report-table { min-width: 1500px; margin: 0; color: #e2e8f0; }
+.point-report-table thead th { position: sticky; top: 0; padding: .8rem .65rem; border-color: #334155; background: #111827; color: #a5f3fc; font-size: .78rem; white-space: nowrap; }
+.point-report-table tbody td { padding: .75rem .65rem; border-color: rgba(71, 85, 105, .55); vertical-align: middle; white-space: nowrap; }
+.point-report-table tbody tr:hover { background: rgba(8, 145, 178, .08); }
+.point-report-table small { display: block; margin-top: .2rem; color: #94a3b8; }
+.point-report-wmc { display: grid; gap: .75rem; padding: 1rem; border: 1px solid rgba(34, 211, 238, .22); border-radius: .9rem; background: rgba(15, 23, 42, .58); }
+.point-report-wmc > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.point-report-wmc h2 { margin: 0; color: #f8fafc; font-size: 1.15rem; }
+.point-report-wmc p { margin: .3rem 0 0; color: #94a3b8; font-size: .84rem; }
+.point-report-wmc > header > span { color: #a5f3fc; font-size: .85rem; white-space: nowrap; }
+.point-report-table--wmc { min-width: 1800px; }
+.point-status { display: inline-flex; padding: .2rem .5rem; border: 1px solid rgba(34, 211, 238, .3); border-radius: 999px; color: #a5f3fc; }
+.point-report-empty { padding: 2rem !important; color: #94a3b8; text-align: center; }
+
+@media (max-width: 1000px) {
+    .point-report-filters { grid-template-columns: repeat(3, minmax(130px, 1fr)); }
+    .point-receivables-heading { align-items: flex-start; flex-direction: column; }
+}
+
+@media (max-width: 640px) {
+    .point-report-filters, .point-report-totals { grid-template-columns: 1fr 1fr; }
+    .point-filter-submit { grid-column: 1 / -1; }
+    .point-receivables-heading { padding: 1rem; }
+}

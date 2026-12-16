@@ -330,6 +330,23 @@ builder.Services.AddOptions<MercadoPagoPointOptions>()
             options.Environment = builder.Environment.EnvironmentName;
         }
     });
+builder.Services.Configure<MercadoPagoPointReceivablesOptions>(builder.Configuration.GetSection(MercadoPagoPointReceivablesOptions.SectionName));
+builder.Services.Configure<PointReceivablesOptions>(builder.Configuration.GetSection(PointReceivablesOptions.SectionName));
+builder.Services.Configure<WmcPointReceivablesOptions>(builder.Configuration.GetSection(WmcPointReceivablesOptions.SectionName));
+builder.Services.AddScoped<IWmcPointReceivablesReader, WmcPointReceivablesReader>();
+builder.Services.AddHttpClient<IMercadoPagoPointPaymentsSearchClient, MercadoPagoPointPaymentsSearchClient>((sp, client) =>
+{
+    var pointOptions = sp.GetRequiredService<IOptions<MercadoPagoPointOptions>>().Value;
+    client.BaseAddress = pointOptions.BaseAddress;
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(pointOptions.RequestTimeoutSeconds, 1, 60));
+})
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
+builder.Services.AddScoped<IMercadoPagoPointReceivablesSyncService, MercadoPagoPointReceivablesSyncService>();
+builder.Services.AddScoped<IPointReceivablesReportQuery, PointReceivablesReportQuery>();
+builder.Services.AddSingleton<IPointReceivablesReportExporter, PointReceivablesReportExporter>();
+builder.Services.AddSingleton<MercadoPagoPointAssociationMatcher>();
+builder.Services.AddIfEnabled(builder.Environment, builder.Configuration);
 if (mercadoPagoPointEnabled)
 {
     builder.Services.AddHttpClient<IPointPaymentProvider, MercadoPagoPointPaymentProvider>((sp, client) =>
