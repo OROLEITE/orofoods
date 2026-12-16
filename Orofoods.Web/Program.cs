@@ -21,6 +21,7 @@ using Orofoods.Web.Models.Configuration;
 using Orofoods.Web.Services.Customers;
 using Orofoods.Web.Services.Catalog;
 using Orofoods.Web.Services.Commercial;
+using Orofoods.Web.Services.Diagnostics;
 using Orofoods.Web.Services.Identity;
 using Orofoods.Web.Services.Pricing;
 using Orofoods.Web.Services.Orders;
@@ -136,6 +137,7 @@ if (isWmcTestHost)
 builder.Services.AddDbContext<PostgreSqlApplicationDbContext>(options =>
     options.UseNpgsql(connectionString));
 builder.Services.AddScoped<ApplicationDbContext>(provider => provider.GetRequiredService<PostgreSqlApplicationDbContext>());
+builder.Services.AddScoped<IMigrationHistoryDiagnosticsReader, EfMigrationHistoryDiagnosticsReader>();
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.SectionName));
 builder.Services.AddSingleton<IProductImageStorage>(serviceProvider =>
