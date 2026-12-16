@@ -129,8 +129,9 @@ public sealed class MercadoPagoPointReceivablesSyncService(
 
         var testAllowed = environment.IsEnvironment("Test");
         var stagingAllowed = environment.IsStaging();
-        if (!testAllowed && !stagingAllowed)
-            throw new InvalidOperationException("A sincronização somente leitura do relatório Point é permitida somente em Test ou Staging.");
+        var productionAllowed = environment.IsProduction();
+        if (!testAllowed && !stagingAllowed && !productionAllowed)
+            throw new InvalidOperationException("A sincronização somente leitura do relatório Point é permitida somente em Test, Staging ou Production.");
     }
 
     private static string? Truncate(string? value, int maxLength) =>
@@ -176,7 +177,7 @@ public sealed class MercadoPagoPointReceivablesSyncWorker(
 public static class PointReceivablesSyncWorkerRegistration
 {
     public static bool ShouldRegister(IHostEnvironment environment, bool syncEnabled) =>
-        environment.IsStaging() && syncEnabled;
+        syncEnabled && (environment.IsStaging() || environment.IsProduction());
 
     public static IServiceCollection AddIfEnabled(
         this IServiceCollection services,
