@@ -10,6 +10,7 @@
     var crmActive = controller is "Commercial" or "Customers" or "Opportunities" or "Notifications" or "WhatsApp";
     var operationActive = controller is "Orders" or "WmcOrderImports" or "Products" or "Inventory" or "Drivers" or "PaymentTerminals" or "DriverPaymentTerminalAssignments";
     var registrationsActive = controller is "Categories" or "PriceTables" or "PaymentTerms";
+    var financeActive = controller == "PointReceivables";
     var teamActive = controller == "SalesRepresentatives";
     var managementActive = controller == "Reports";
     var systemActive = controller is "Integrations" or "Users" or "OrderSettings";
@@ -74,6 +75,13 @@
                 <a class="admin-nav-link admin-nav-link--nested @Active("Categories")" asp-area="Admin" asp-controller="Categories" asp-action="Index"><i class="fa-solid fa-tags" aria-hidden="true"></i><span>Categorias</span></a>
                 <a class="admin-nav-link admin-nav-link--nested @Active("PriceTables")" asp-area="Admin" asp-controller="PriceTables" asp-action="Index"><i class="fa-solid fa-table" aria-hidden="true"></i><span>Tabelas de preço</span></a>
                 <a class="admin-nav-link admin-nav-link--nested @Active("PaymentTerms")" asp-area="Admin" asp-controller="PaymentTerms" asp-action="Index"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><span>Condições de pagamento</span></a>
+            </div>
+        </div>
+
+        <div class="admin-nav-cluster @(financeActive ? "is-active" : string.Empty)">
+            <button class="admin-nav-group" type="button" data-bs-toggle="collapse" data-bs-target="#@prefix-Finance" data-admin-nav-group aria-expanded="@financeActive.ToString().ToLowerInvariant()" aria-controls="@prefix-Finance" aria-label="Alternar menu Financeiro" title="Financeiro"><span><i class="fa-solid fa-money-bill-transfer" aria-hidden="true"></i><span class="admin-nav-label">Financeiro</span></span><i class="fa-solid fa-chevron-down admin-nav-chevron" aria-hidden="true"></i></button>
+            <div id="@prefix-Finance" class="admin-nav-submenu collapse @(financeActive ? "show" : string.Empty)" data-bs-parent="#@prefix-admin-menu" data-admin-active-group="@financeActive.ToString().ToLowerInvariant()">
+                <a class="admin-nav-link admin-nav-link--nested @Active("PointReceivables")" asp-area="Admin" asp-controller="PointReceivables" asp-action="Index"><i class="fa-solid fa-credit-card" aria-hidden="true"></i><span>Recebimentos Point</span></a>
             </div>
         </div>
 
