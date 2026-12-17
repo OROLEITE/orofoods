@@ -17,6 +17,42 @@ namespace Orofoods.Web.Tests.Services;
 public sealed class MercadoPagoPointPaymentsSearchClientTests
 {
     [Fact]
+    public async Task SearchPage_reports_only_status_code_for_api_failure()
+    {
+        var handler = new FixedResponseHandler(HttpStatusCode.ServiceUnavailable, "private response body token=do-not-log");
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://api.mercadopago.com/") };
+        var client = new MercadoPagoPointPaymentsSearchClient(
+            httpClient,
+            Options.Create(new MercadoPagoPointOptions { AccessToken = "in-memory-test-token" }),
+            Options.Create(new PointReceivablesOptions()));
+
+        var exception = await Assert.ThrowsAsync<MercadoPagoPointSearchException>(() =>
+            client.SearchPageAsync(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow, 0));
+
+        Assert.Equal("HTTP_503", exception.Code);
+        Assert.DoesNotContain("private response body", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("do-not-log", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(HttpMethod.Get, handler.Method);
+    }
+
+    [Fact]
+    public async Task SearchPage_fails_closed_without_configured_access_token()
+    {
+        var handler = new FixedResponseHandler(HttpStatusCode.OK, "{}");
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://api.mercadopago.com/") };
+        var client = new MercadoPagoPointPaymentsSearchClient(
+            httpClient,
+            Options.Create(new MercadoPagoPointOptions()),
+            Options.Create(new PointReceivablesOptions()));
+
+        var exception = await Assert.ThrowsAsync<MercadoPagoPointSearchException>(() =>
+            client.SearchPageAsync(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow, 0));
+
+        Assert.Equal("CREDENTIAL_NOT_CONFIGURED", exception.Code);
+        Assert.Null(handler.Method);
+    }
+
+    [Fact]
     public async Task SearchAll_is_GET_only_paged_and_returns_only_pos_payments_without_cardholder_fields()
     {
         var handler = new RecordingHandler(
@@ -163,6 +199,20 @@ public sealed class MercadoPagoPointPaymentsSearchClientTests
 
     private sealed record RecordedRequest(HttpMethod Method, string Uri, bool HasBearerHeader);
 
+    private sealed class FixedResponseHandler(HttpStatusCode statusCode, string body) : HttpMessageHandler
+    {
+        public HttpMethod? Method { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Method = request.Method;
+            return Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class AdaptiveSplitHandler : HttpMessageHandler
     {
         public List<RecordedRequest> Requests { get; } = [];
@@ -190,6 +240,111 @@ public sealed class MercadoPagoPointPaymentsSearchClientTests
             }]
             """;
     }
+}
+
+public sealed class MercadoPagoPointReceivablesStartupValidationTests
+{
+    [Fact]
+    public void Checked_in_defaults_keep_receivables_and_all_payment_and_wmc_workers_disabled()
+    {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json", optional: false)
+            .Build();
+
+        Assert.False(configuration.GetValue<bool>("PointReceivables:SyncEnabled"));
+        Assert.False(configuration.GetValue<bool>("Payments:MercadoPagoPointEnabled"));
+        Assert.False(configuration.GetValue<bool>("Payments:MercadoPagoPointProductionEnabled"));
+        Assert.False(configuration.GetValue<bool>("Payments:CardOnDeliveryEnabled"));
+        Assert.False(configuration.GetValue<bool>("WmcPointReceivables:Enabled"));
+        Assert.False(configuration.GetValue<bool>("MercadoPagoPointReceivables:AutoAssociationEnabled"));
+        Assert.False(configuration.GetValue<bool>("MercadoPagoPointReceivables:WmcSchemaMappingValidated"));
+        Assert.False(configuration.GetValue<bool>("WmcJsonOrder:AutomaticWorkerEnabled"));
+        Assert.False(configuration.GetValue<bool>("WmcFileDrop:Enabled"));
+    }
+
+    [Fact]
+    public async Task Missing_token_blocks_production_startup_only_when_sync_is_explicitly_enabled()
+    {
+        using var disabledHost = CreateHost("Production", new Dictionary<string, string?>());
+        await disabledHost.StartAsync();
+        await disabledHost.StopAsync();
+
+        using var enabledHost = CreateHost("Production", new Dictionary<string, string?>
+        {
+            ["PointReceivables:SyncEnabled"] = "true"
+        });
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => enabledHost.StartAsync());
+
+        Assert.Contains("AccessToken is missing or unresolved in secure configuration", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bearer", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Enabled_sync_starts_when_token_and_official_api_address_are_configured()
+    {
+        using var host = CreateHost("Production", new Dictionary<string, string?>
+        {
+            ["PointReceivables:SyncEnabled"] = "true",
+            ["MercadoPagoPoint:AccessToken"] = "in-memory-secret-token",
+            ["MercadoPagoPoint:BaseAddress"] = "https://api.mercadopago.com/"
+        });
+
+        await host.StartAsync();
+        await host.StopAsync();
+    }
+
+    [Fact]
+    public async Task Enabled_sync_rejects_non_official_api_address_without_echoing_credentials()
+    {
+        using var host = CreateHost("Production", new Dictionary<string, string?>
+        {
+            ["PointReceivables:SyncEnabled"] = "true",
+            ["MercadoPagoPoint:AccessToken"] = "in-memory-secret-token",
+            ["MercadoPagoPoint:BaseAddress"] = "https://api.mercadopago.com.attacker.example/"
+        });
+
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+
+        Assert.Contains("official API base address", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("in-memory-secret-token", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("attacker.example", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Enabled_sync_rejects_unresolved_key_vault_reference_without_echoing_it()
+    {
+        const string unresolvedReference = "@Microsoft.KeyVault(SecretUri=https://private-vault/secrets/mp-token)";
+        using var host = CreateHost("Production", new Dictionary<string, string?>
+        {
+            ["PointReceivables:SyncEnabled"] = "true",
+            ["MercadoPagoPoint:AccessToken"] = unresolvedReference,
+            ["MercadoPagoPoint:BaseAddress"] = "https://api.mercadopago.com/"
+        });
+
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+
+        Assert.Contains("AccessToken is missing or unresolved", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(unresolvedReference, exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-vault", exception.Message, StringComparison.Ordinal);
+    }
+
+    private static IHost CreateHost(string environmentName, Dictionary<string, string?> settings) =>
+        new HostBuilder()
+            .UseEnvironment(environmentName)
+            .ConfigureAppConfiguration((_, configuration) =>
+            {
+                configuration.Sources.Clear();
+                configuration.AddInMemoryCollection(settings);
+            })
+            .ConfigureServices((context, services) =>
+            {
+                services.AddSingleton<IValidateOptions<MercadoPagoPointOptions>, MercadoPagoPointReceivablesStartupValidator>();
+                services.AddOptions<MercadoPagoPointOptions>()
+                    .Bind(context.Configuration.GetSection(MercadoPagoPointOptions.SectionName))
+                    .ValidateOnStart();
+            })
+            .Build();
 }
 
 public sealed class PointReceivablesSyncWorkerRegistrationTests
@@ -260,6 +415,42 @@ public sealed class PointReceivablesSyncWorkerRegistrationTests
 
 public sealed class MercadoPagoPointReceivablesSyncTests
 {
+    [Fact]
+    public async Task Duplicate_payment_ids_in_api_result_persist_once_and_last_status_wins()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var client = new FakeSearchClient
+        {
+            Results =
+            [
+                Payment("duplicate-id", "pos_payment", null, "approved", 0m, null),
+                Payment("duplicate-id", "pos_payment", null, "refunded", 25m, null)
+            ]
+        };
+        var service = CreateService(database.Context, client, new FixedTimeProvider(DateTimeOffset.UtcNow));
+
+        await service.SynchronizeAsync();
+
+        var saved = Assert.Single(await database.Context.MercadoPagoPointReceivables.ToListAsync());
+        Assert.Equal("duplicate-id", saved.PaymentId);
+        Assert.Equal("refunded", saved.Status);
+        Assert.Equal(25m, saved.RefundedAmount);
+    }
+
+    [Fact]
+    public async Task Api_failure_does_not_advance_sync_checkpoint_or_write_partial_records()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var client = new FakeSearchClient { Failure = new MercadoPagoPointSearchException("HTTP_503") };
+        var service = CreateService(database.Context, client, new FixedTimeProvider(DateTimeOffset.UtcNow));
+
+        var exception = await Assert.ThrowsAsync<MercadoPagoPointSearchException>(() => service.SynchronizeAsync());
+
+        Assert.Equal("HTTP_503", exception.Code);
+        Assert.Empty(await database.Context.MercadoPagoPointReceivables.ToListAsync());
+        Assert.Empty(await database.Context.MercadoPagoPointReceivablesSyncStates.ToListAsync());
+    }
+
     [Fact]
     public async Task Sync_runs_in_staging_with_only_the_receivables_sync_flag_enabled()
     {
@@ -419,12 +610,15 @@ public sealed class MercadoPagoPointReceivablesSyncTests
     private sealed class FakeSearchClient : IMercadoPagoPointPaymentsSearchClient
     {
         public IReadOnlyList<MercadoPagoPointPaymentSearchRecord> Results { get; set; } = [];
+        public Exception? Failure { get; init; }
         public int SearchCalls { get; private set; }
         public Task<MercadoPagoPointPaymentsPage> SearchPageAsync(DateTimeOffset beginDate, DateTimeOffset endDate, int offset, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
         public Task<IReadOnlyList<MercadoPagoPointPaymentSearchRecord>> SearchAllAsync(DateTimeOffset beginDate, DateTimeOffset endDate, CancellationToken cancellationToken = default)
         {
             SearchCalls++;
+            if (Failure is not null)
+                return Task.FromException<IReadOnlyList<MercadoPagoPointPaymentSearchRecord>>(Failure);
             return Task.FromResult(Results);
         }
     }
