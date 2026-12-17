@@ -331,7 +331,9 @@ builder.Services.AddOptions<MercadoPagoPointOptions>()
         {
             options.Environment = builder.Environment.EnvironmentName;
         }
-    });
+    })
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<MercadoPagoPointOptions>, MercadoPagoPointReceivablesStartupValidator>();
 builder.Services.Configure<MercadoPagoPointReceivablesOptions>(builder.Configuration.GetSection(MercadoPagoPointReceivablesOptions.SectionName));
 builder.Services.Configure<PointReceivablesOptions>(builder.Configuration.GetSection(PointReceivablesOptions.SectionName));
 builder.Services.Configure<WmcPointReceivablesOptions>(builder.Configuration.GetSection(WmcPointReceivablesOptions.SectionName));

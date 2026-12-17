@@ -81,7 +81,7 @@ public sealed class MercadoPagoPointPaymentsSearchClient(
         }
     }
 
-    private static bool IsOfficialApiBaseAddress(Uri? address) =>
+    internal static bool IsOfficialApiBaseAddress(Uri? address) =>
         address is { IsAbsoluteUri: true }
         && string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
         && string.Equals(address.Host, "api.mercadopago.com", StringComparison.OrdinalIgnoreCase)
